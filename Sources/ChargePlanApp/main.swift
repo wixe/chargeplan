@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import notify
 import ChargePlanCore
 
 @MainActor
@@ -16,11 +17,13 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         let isCharging: Bool?
         let isACConnected: Bool?
         let amperageMA: Int?
+        let adapterWatts: Int?
+        let adapterUnderpowered: Bool
     }
 
     private struct MenuBarRenderState: Equatable {
         let title: String
-        let isOrange: Bool
+        let isHighlightedOrange: Bool
     }
 
     private var statusItem: NSStatusItem!
@@ -28,6 +31,8 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     private var lastMenuBarRender: MenuBarRenderState?
     private var refreshTimer: Timer?
     private var windowTelemetryTimer: Timer?
+    private var adapterNotifyToken: Int32 = NOTIFY_TOKEN_INVALID
+    private var powerSourceNotifyToken: Int32 = NOTIFY_TOKEN_INVALID
     private var settingsWindow: NSWindow?
     
     // Settings window controls
@@ -35,6 +40,9 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     private var governorLabel: NSTextField?
     private var telemetryLabel: NSTextField?
     private var cellLabel: NSTextField?
+    private var adapterHeadlineLabel: NSTextField?
+    private var adapterLiveRailLabel: NSTextField?
+    private var adapterPDOLabel: NSTextField?
     private var daemonBadgeLabel: NSTextField?
     private var energyLabel: NSTextField?
     private let batteryGraphView = BatteryGraphView(frame: NSRect(x: 12, y: 12, width: 528, height: 132))
@@ -89,6 +97,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         }
         
         backgroundTick()
+        registerLiveAdapterNotifications()
         
         // Background check for updates (cached 24h, 0 overhead)
         Task {
@@ -106,6 +115,49 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             }
         }
     }
+
+    private func registerLiveAdapterNotifications() {
+        let onPowerEvent: notify_handler_t = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleAdapterChangeBurst()
+            }
+        }
+        var adpTok: Int32 = NOTIFY_TOKEN_INVALID
+        if notify_register_dispatch("com.apple.system.powermanagement.poweradapter", &adpTok, .main, onPowerEvent) == NOTIFY_STATUS_OK {
+            adapterNotifyToken = adpTok
+        }
+        var srcTok: Int32 = NOTIFY_TOKEN_INVALID
+        if notify_register_dispatch("com.apple.system.powersources.source", &srcTok, .main, onPowerEvent) == NOTIFY_STATUS_OK {
+            powerSourceNotifyToken = srcTok
+        }
+    }
+
+    /// Captures multi-stage USB-C PD negotiation (5V CC attach -> SOP PD contract -> PMU settle) live.
+    private func handleAdapterChangeBurst() {
+        let immediate = monitor.getCurrentStatus(maxAge: 0)
+        let cfg = ConfigManager.shared.load()
+        applyMenuBarTitle(percent: immediate.percent, target: cfg.targetLimit, status: immediate)
+        if menuIsOpen {
+            populateMenu(statusMenu)
+        }
+        if let win = settingsWindow, win.isVisible, !win.isMiniaturized {
+            refreshSettingsWindow(forceFreshHardware: true)
+        }
+        for delayMs in [350, 1000] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
+                guard let self else { return }
+                let status = self.monitor.getCurrentStatus(maxAge: 0)
+                let currentCfg = ConfigManager.shared.load()
+                self.applyMenuBarTitle(percent: status.percent, target: currentCfg.targetLimit, status: status)
+                if self.menuIsOpen {
+                    self.populateMenu(self.statusMenu)
+                }
+                if let win = self.settingsWindow, win.isVisible, !win.isMiniaturized {
+                    self.refreshSettingsWindow(forceFreshHardware: true)
+                }
+            }
+        }
+    }
     
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showSettingsWindow()
@@ -120,6 +172,9 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                let gov = obj["governor"] as? [String: Any],
                let mode = gov["mode"] as? String {
                 let batt = obj["battery"] as? [String: Any]
+                let adp = obj["adapter"] as? [String: Any]
+                let adpWatts = adp?["watts"] as? Int
+                let underpowered = (adp?["underpowered_for_cold_boot"] as? Bool) ?? false
                 return DaemonSnapshot(
                     running: true,
                     mode: mode,
@@ -131,7 +186,9 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                     exactPercent: batt?["exact_percent"] as? Double,
                     isCharging: batt?["is_charging"] as? Bool,
                     isACConnected: batt?["is_ac_connected"] as? Bool,
-                    amperageMA: batt?["amperage_ma"] as? Int
+                    amperageMA: batt?["amperage_ma"] as? Int,
+                    adapterWatts: adpWatts,
+                    adapterUnderpowered: underpowered
                 )
             }
             return DaemonSnapshot(
@@ -145,7 +202,9 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                 exactPercent: nil,
                 isCharging: nil,
                 isACConnected: nil,
-                amperageMA: nil
+                amperageMA: nil,
+                adapterWatts: nil,
+                adapterUnderpowered: false
             )
         }
     }
@@ -170,7 +229,14 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                 let target = snap.targetLimit ?? ConfigManager.shared.load().targetLimit
                 let amp = snap.amperageMA ?? 0
                 let symbol = (charging || amp > 50) ? "⚡" : (ac ? "🔌" : "🔋")
-                applyMenuBarSummary(symbol: symbol, percent: pct, target: target, isACConnected: ac)
+                applyMenuBarSummary(
+                    symbol: symbol,
+                    percent: pct,
+                    target: target,
+                    isACConnected: ac,
+                    adapterWatts: snap.adapterWatts,
+                    adapterUnderpowered: snap.adapterUnderpowered
+                )
                 batteryGraphView.addSample(percent: exact, targetLimit: target, isCharging: charging)
             } else {
                 let status = monitor.getCurrentStatus()
@@ -248,6 +314,66 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         let readingsRoot = NSMenuItem(title: "\(iconPrefix) \(status.percent)% · \(stateStr)", action: nil, keyEquivalent: "")
         readingsRoot.submenu = readingsMenu
         menu.addItem(readingsRoot)
+
+        // Power Source & USB-C PD Negotiation Submenu
+        let adp = status.adapter
+        let adapterMenu = NSMenu()
+        if adp.isConnected {
+            var adpLines = [
+                "Source Type: \(adp.kind.rawValue)\(adp.rawDescription.isEmpty ? "" : " (\(adp.rawDescription))")",
+                String(
+                    format: "Negotiated Contract: %dW (%.2fV @ %.2fA)",
+                    adp.watts,
+                    Double(adp.negotiatedVoltageMV) / 1000.0,
+                    Double(adp.negotiatedCurrentMA) / 1000.0
+                )
+            ]
+            if adp.pmuInputPowerMW > 0 {
+                adpLines.append(
+                    String(
+                        format: "PMU Input Ceiling: %.1fW (%d mA configured)",
+                        Double(adp.pmuInputPowerMW) / 1000.0,
+                        adp.pmuConfiguredCurrentMA
+                    )
+                )
+            }
+            adpLines.append("Port & Controller: \(adp.portAndProtocolSummary)")
+            adpLines.append(adp.liveRailSummary)
+            if adp.isUnderpoweredForColdBoot {
+                adpLines.append("⚠️ Low-Power 5V Source (<20W) — Cannot cold-boot from 0%")
+            }
+            for line in adpLines {
+                let item = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                adapterMenu.addItem(item)
+            }
+            adapterMenu.addItem(.separator())
+            let pdoHeader = NSMenuItem(title: "Advertised USB-PD Source Capabilities:", action: nil, keyEquivalent: "")
+            pdoHeader.isEnabled = false
+            adapterMenu.addItem(pdoHeader)
+            if adp.pdoMenu.isEmpty {
+                let noneItem = NSMenuItem(title: "   None (Fixed 5V Type-C / Non-PD Source)", action: nil, keyEquivalent: "")
+                noneItem.isEnabled = false
+                adapterMenu.addItem(noneItem)
+            } else {
+                for pdo in adp.pdoMenu {
+                    let isSelected = (pdo.index == adp.activePDOIndex)
+                    let pdoItem = NSMenuItem(title: pdo.detailedMenuLine(isSelected: isSelected), action: nil, keyEquivalent: "")
+                    pdoItem.isEnabled = false
+                    adapterMenu.addItem(pdoItem)
+                }
+            }
+        } else {
+            let offItem = NSMenuItem(title: adp.contractHeadline, action: nil, keyEquivalent: "")
+            offItem.isEnabled = false
+            adapterMenu.addItem(offItem)
+            let hintItem = NSMenuItem(title: "Plug in a USB-C / MagSafe charger to inspect live PD negotiation", action: nil, keyEquivalent: "")
+            hintItem.isEnabled = false
+            adapterMenu.addItem(hintItem)
+        }
+        let adapterRoot = NSMenuItem(title: adp.menuBarSubmenuTitle, action: nil, keyEquivalent: "")
+        adapterRoot.submenu = adapterMenu
+        menu.addItem(adapterRoot)
         
         let presets: [(Int, String)] = [
             (30, "30% — Minimum Safe Floor"),
@@ -397,6 +523,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             let energyH = unit * 4
             let badgeH = unit * 6
             let battH = unit * 20
+            let adapterH = unit * 16
             let graphBoxH = unit * 44
             let legendBoxH = unit * 21
             let columnH = graphBoxH + gutter + legendBoxH
@@ -406,6 +533,8 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             var cursor = margin
             let columnsY = cursor
             cursor += columnH + gutter
+            let adapterY = cursor
+            cursor += adapterH + gutter
             let battY = cursor
             cursor += battH + gutter
             let badgeY = cursor
@@ -523,6 +652,37 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             cLabel.frame = NSRect(x: unit, y: battRowY[3], width: battRowW, height: battRowH)
             battBox.contentView?.addSubview(cLabel)
             self.cellLabel = cLabel
+
+            let adapterBox = NSBox(frame: NSRect(x: margin, y: adapterY, width: innerW, height: adapterH))
+            adapterBox.title = "USB-C PD & Power Source Negotiation (Live)"
+            adapterBox.contentViewMargins = NSSize(width: unit, height: unit)
+            content.addSubview(adapterBox)
+            let adapterBounds = adapterBox.contentView?.bounds ?? .zero
+            let adapterRowH = unit * 4
+            let adapterRowW = adapterBounds.width - unit * 2
+            let adapterRowY = (0..<3).map { adapterBounds.height - adapterRowH * CGFloat($0 + 1) }
+
+            let aHeadline = NSTextField(labelWithString: "")
+            aHeadline.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+            aHeadline.lineBreakMode = .byTruncatingTail
+            aHeadline.frame = NSRect(x: unit, y: adapterRowY[0], width: adapterRowW, height: adapterRowH)
+            adapterBox.contentView?.addSubview(aHeadline)
+            self.adapterHeadlineLabel = aHeadline
+
+            let aRail = NSTextField(labelWithString: "")
+            aRail.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            aRail.lineBreakMode = .byTruncatingTail
+            aRail.frame = NSRect(x: unit, y: adapterRowY[1], width: adapterRowW, height: adapterRowH)
+            adapterBox.contentView?.addSubview(aRail)
+            self.adapterLiveRailLabel = aRail
+
+            let aPDO = NSTextField(labelWithString: "")
+            aPDO.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+            aPDO.textColor = .secondaryLabelColor
+            aPDO.lineBreakMode = .byTruncatingTail
+            aPDO.frame = NSRect(x: unit, y: adapterRowY[2], width: adapterRowW, height: adapterRowH)
+            adapterBox.contentView?.addSubview(aPDO)
+            self.adapterPDOLabel = aPDO
             
             let graphBox = NSBox(frame: NSRect(x: graphX, y: columnsY + legendBoxH + gutter, width: graphColW, height: graphBoxH))
             graphBox.title = "30m Timeline"
@@ -764,9 +924,9 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         }
     }
     
-    private func refreshSettingsWindow(snapshot: DaemonSnapshot? = nil) {
+    private func refreshSettingsWindow(snapshot: DaemonSnapshot? = nil, forceFreshHardware: Bool = false) {
         guard let win = settingsWindow, win.isVisible, !win.isMiniaturized else { return }
-        let status = monitor.getCurrentStatus()
+        let status = monitor.getCurrentStatus(maxAge: forceFreshHardware ? 0.25 : 0.8)
         let cfg = ConfigManager.shared.load()
         let daemonSnap = snapshot ?? fetchDaemonSnapshot()
         let daemonActive = daemonSnap.running
@@ -824,6 +984,19 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         } else {
             cellLabel?.stringValue = ""
         }
+
+        let adp = status.adapter
+        adapterHeadlineLabel?.stringValue = adp.contractHeadline
+        if !adp.isConnected {
+            adapterHeadlineLabel?.textColor = .secondaryLabelColor
+        } else if adp.isUnderpoweredForColdBoot {
+            adapterHeadlineLabel?.textColor = .systemOrange
+        } else {
+            adapterHeadlineLabel?.textColor = .systemGreen
+        }
+        adapterLiveRailLabel?.stringValue = adp.liveRailSummary
+        adapterLiveRailLabel?.textColor = adp.hasSevereVoltageSag ? .systemOrange : .labelColor
+        adapterPDOLabel?.stringValue = adp.pdoMenuSummary
         
         batteryGraphView.addSample(percent: status.exactPercent, targetLimit: cfg.targetLimit, isCharging: status.isCharging)
         
@@ -1071,14 +1244,14 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     
     private func startFastTelemetryTimer() {
         guard windowTelemetryTimer == nil else { return }
-        refreshSettingsWindow()
+        refreshSettingsWindow(forceFreshHardware: true)
         windowTelemetryTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self = self, let win = self.settingsWindow, win.isVisible, !win.isMiniaturized else {
                     self?.stopFastTelemetryTimer()
                     return
                 }
-                self.refreshSettingsWindow()
+                self.refreshSettingsWindow(forceFreshHardware: true)
                 self.updateMenuBarTitleOnly()
             }
         }
@@ -1100,38 +1273,62 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
     
     private func updateMenuBarTitleOnly() {
-        let status = monitor.getCurrentStatus()
+        let status = monitor.getCurrentStatus(maxAge: 0.25)
         let cfg = ConfigManager.shared.load()
         applyMenuBarTitle(percent: status.percent, target: cfg.targetLimit, status: status)
     }
     
-    /// Orange while plugged in above the saved setpoint. The arrow still shows that setpoint.
+    /// Orange while plugged in above the saved setpoint or on an underpowered (<20W / 5V) adapter.
     private func applyMenuBarTitle(percent: Int, target: Int, status: BatteryStatus) {
+        let adp = status.adapter
         applyMenuBarSummary(
             symbol: menuBarSymbol(for: status),
             percent: percent,
             target: target,
-            isACConnected: status.isACConnected
+            isACConnected: status.isACConnected,
+            adapterWatts: adp.isConnected && adp.watts > 0 ? adp.watts : nil,
+            adapterUnderpowered: adp.isUnderpoweredForColdBoot
         )
     }
 
-    private func applyMenuBarSummary(symbol: String, percent: Int, target: Int, isACConnected: Bool) {
+    private func applyMenuBarSummary(
+        symbol: String,
+        percent: Int,
+        target: Int,
+        isACConnected: Bool,
+        adapterWatts: Int? = nil,
+        adapterUnderpowered: Bool = false
+    ) {
         guard let button = statusItem.button else { return }
-        let title = "\(symbol) \(percent)% → \(target)%"
-        let aboveSetpoint = isACConnected && percent > target
-        let nextRender = MenuBarRenderState(title: title, isOrange: aboveSetpoint)
+        let wattsSuffix: String
+        if isACConnected, let w = adapterWatts, w > 0 {
+            wattsSuffix = adapterUnderpowered ? " · \(w)W ⚠️" : " · \(w)W"
+        } else {
+            wattsSuffix = ""
+        }
+        let title = "\(symbol) \(percent)% → \(target)%\(wattsSuffix)"
+        let highlightOrange = (isACConnected && percent > target) || (isACConnected && adapterUnderpowered)
+        let nextRender = MenuBarRenderState(title: title, isHighlightedOrange: highlightOrange)
         guard lastMenuBarRender != nextRender else { return }
         lastMenuBarRender = nextRender
 
-        let color: NSColor = aboveSetpoint ? .systemOrange : .labelColor
+        let color: NSColor = highlightOrange ? .systemOrange : .labelColor
         let font = button.font ?? NSFont.menuBarFont(ofSize: 0)
         button.attributedTitle = NSAttributedString(string: title, attributes: [
             .foregroundColor: color,
             .font: font
         ])
     }
-    
+
     @objc private func quitApp() {
+        if adapterNotifyToken != NOTIFY_TOKEN_INVALID {
+            notify_cancel(adapterNotifyToken)
+            adapterNotifyToken = NOTIFY_TOKEN_INVALID
+        }
+        if powerSourceNotifyToken != NOTIFY_TOKEN_INVALID {
+            notify_cancel(powerSourceNotifyToken)
+            powerSourceNotifyToken = NOTIFY_TOKEN_INVALID
+        }
         NSApp.terminate(nil)
     }
 }

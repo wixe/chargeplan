@@ -421,4 +421,114 @@ final class ChargePlanTests: XCTestCase {
 
         XCTAssertNil(UnixSocketClient.send("STATUS", socketPath: "/tmp/cp-nonexistent-\(UUID().uuidString.prefix(8)).sock"))
     }
+
+    func testPowerAdapterTelemetryParsing70WUSBPDvs8WStrip() {
+        // 1. 70W Anker 20V USB-PD brick (sasa profile)
+        let sasaDict: [String: Any] = [
+            "AdapterDetails": [
+                "IsWireless": false,
+                "AdapterVoltage": 20000,
+                "AdapterPowerTier": 2,
+                "Watts": 70,
+                "UsbHvcHvcIndex": 3,
+                "Current": 3500,
+                "PMUConfiguration": 2400,
+                "Description": "pd charger",
+                "UsbHvcMenu": [
+                    ["Index": 0, "MaxCurrent": 3000, "MaxVoltage": 5000],
+                    ["Index": 1, "MaxCurrent": 3000, "MaxVoltage": 9000],
+                    ["Index": 2, "MaxCurrent": 3000, "MaxVoltage": 15000],
+                    ["Index": 3, "MaxCurrent": 3500, "MaxVoltage": 20000]
+                ]
+            ],
+            "PowerDistribution": [
+                "IPDInputPower": 48000,
+                "IPDInputVoltage": 20000,
+                "IPDInputCurrent": 2400
+            ],
+            "ChargerData": [
+                "PMUConfigured": 2320,
+                "SlowChargingReason": 0
+            ],
+            "PowerTelemetryData": [
+                "SystemVoltageIn": 19834,
+                "SystemCurrentIn": 160,
+                "SystemPowerIn": 3184,
+                "SystemLoad": 3184
+            ],
+            "FedDetails": [
+                ["FedExternalConnected": 0, "FedVendorID": 0, "FedProductID": 0],
+                ["FedExternalConnected": 1, "FedVendorID": 10522, "FedProductID": 9029, "FedPdSpecRevision": 2, "FedDualRolePower": 0]
+            ]
+        ]
+
+        let pd70 = PowerAdapterTelemetry.parse(fromSmartBatteryDict: sasaDict, isACConnected: true)
+        XCTAssertTrue(pd70.isConnected)
+        XCTAssertEqual(pd70.kind, .usbCPDHighVoltage)
+        XCTAssertEqual(pd70.watts, 70)
+        XCTAssertEqual(pd70.negotiatedVoltageMV, 20000)
+        XCTAssertEqual(pd70.negotiatedCurrentMA, 3500)
+        XCTAssertEqual(pd70.activePDOIndex, 3)
+        XCTAssertEqual(pd70.pdoMenu.count, 4)
+        XCTAssertEqual(pd70.portNumber, 2)
+        XCTAssertEqual(pd70.vendorName, "Anker")
+        XCTAssertEqual(pd70.usbIDTag, "Anker 291a:2345")
+        XCTAssertFalse(pd70.isUnderpoweredForColdBoot)
+        XCTAssertFalse(pd70.hasSevereVoltageSag)
+        XCTAssertTrue(pd70.pdoMenuSummary.contains("▸ [20V/3.5A (70W)]*"))
+
+        // 2. 8W 5V plain USB-C power strip sagging to 4.55V (samo profile)
+        let samoDict: [String: Any] = [
+            "AdapterDetails": [
+                "IsWireless": false,
+                "AdapterVoltage": 5000,
+                "AdapterPowerTier": 1,
+                "Watts": 8,
+                "UsbHvcHvcIndex": 0,
+                "Current": 1600,
+                "PMUConfiguration": 1600,
+                "Description": "pd charger",
+                "UsbHvcMenu": [
+                    ["Index": 0, "MaxCurrent": 1600, "MaxVoltage": 5000]
+                ]
+            ],
+            "PowerDistribution": [
+                "IPDInputPower": 8000,
+                "IPDInputVoltage": 5000,
+                "IPDInputCurrent": 1600
+            ],
+            "ChargerData": [
+                "PMUConfigured": 1520,
+                "SlowChargingReason": 0
+            ],
+            "PowerTelemetryData": [
+                "SystemVoltageIn": 4551,
+                "SystemCurrentIn": 705,
+                "SystemPowerIn": 3458,
+                "SystemLoad": 3458
+            ],
+            "FedDetails": [
+                ["FedExternalConnected": 0],
+                ["FedExternalConnected": 1, "FedVendorID": 1406, "FedProductID": 8195, "FedPdSpecRevision": 2, "FedDualRolePower": 1]
+            ]
+        ]
+
+        let strip8W = PowerAdapterTelemetry.parse(fromSmartBatteryDict: samoDict, isACConnected: true)
+        XCTAssertTrue(strip8W.isConnected)
+        XCTAssertEqual(strip8W.kind, .usbC5VHubLowPower)
+        XCTAssertEqual(strip8W.watts, 8)
+        XCTAssertEqual(strip8W.negotiatedVoltageMV, 5000)
+        XCTAssertEqual(strip8W.negotiatedCurrentMA, 1600)
+        XCTAssertTrue(strip8W.isUnderpoweredForColdBoot)
+        XCTAssertTrue(strip8W.hasSevereVoltageSag)
+        XCTAssertEqual(strip8W.voltageSagMV, 449)
+        XCTAssertTrue(strip8W.contractHeadline.contains("⚠️"))
+        XCTAssertTrue(strip8W.pdoMenuSummary.contains("5V-only"))
+
+        // 3. Disconnected state preserves system load cleanly
+        let unplugged = PowerAdapterTelemetry.parse(fromSmartBatteryDict: samoDict, isACConnected: false)
+        XCTAssertFalse(unplugged.isConnected)
+        XCTAssertEqual(unplugged.kind, .disconnected)
+        XCTAssertEqual(unplugged.systemLoadMW, 3458)
+    }
 }

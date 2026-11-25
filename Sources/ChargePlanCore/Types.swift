@@ -21,6 +21,7 @@ public struct BatteryStatus: Codable, Equatable, Sendable {
     public let temperatureC: Double?
     public let cellVoltagesMV: [Int]
     public let notChargingReason: Int
+    public let adapter: PowerAdapterTelemetry
     public let timestamp: Date
     
     public var cellImbalanceMV: Int? {
@@ -59,6 +60,7 @@ public struct BatteryStatus: Codable, Equatable, Sendable {
         case temperatureC
         case cellVoltagesMV
         case notChargingReason
+        case adapter
         case timestamp
     }
     
@@ -83,6 +85,7 @@ public struct BatteryStatus: Codable, Equatable, Sendable {
         temperatureC: Double? = nil,
         cellVoltagesMV: [Int] = [],
         notChargingReason: Int = 0,
+        adapter: PowerAdapterTelemetry = .disconnected,
         timestamp: Date = Date()
     ) {
         self.percent = percent
@@ -105,6 +108,7 @@ public struct BatteryStatus: Codable, Equatable, Sendable {
         self.temperatureC = temperatureC
         self.cellVoltagesMV = cellVoltagesMV
         self.notChargingReason = notChargingReason
+        self.adapter = adapter
         self.timestamp = timestamp
     }
     
@@ -131,6 +135,7 @@ public struct BatteryStatus: Codable, Equatable, Sendable {
         self.temperatureC = try c.decodeIfPresent(Double.self, forKey: .temperatureC)
         self.cellVoltagesMV = try c.decodeIfPresent([Int].self, forKey: .cellVoltagesMV) ?? []
         self.notChargingReason = try c.decodeIfPresent(Int.self, forKey: .notChargingReason) ?? 0
+        self.adapter = try c.decodeIfPresent(PowerAdapterTelemetry.self, forKey: .adapter) ?? .disconnected
         self.timestamp = try c.decodeIfPresent(Date.self, forKey: .timestamp) ?? Date()
     }
 }

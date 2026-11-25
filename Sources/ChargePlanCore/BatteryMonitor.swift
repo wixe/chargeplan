@@ -157,6 +157,7 @@ public final class BatteryMonitor {
         var nominalCapacity = 0
         var wattage = 0.0
         var notChargingReason = 0
+        var adapter = PowerAdapterTelemetry.disconnected
 
         let service = ensureSmartBatteryService()
         if service != IO_OBJECT_NULL {
@@ -201,6 +202,9 @@ public final class BatteryMonitor {
                     if let chg = cdata["IsCharging"] as? Int {
                         isCharging = (chg != 0)
                     }
+                    if let cReason = cdata["NotChargingReason"] as? Int {
+                        notChargingReason = cReason
+                    }
                 }
 
                 if let reason = dict["NotChargingReason"] as? Int {
@@ -210,6 +214,8 @@ public final class BatteryMonitor {
                 if let s = dict["Serial"] as? String, serialNumber == "Unknown" {
                     serialNumber = s
                 }
+
+                adapter = PowerAdapterTelemetry.parse(fromSmartBatteryDict: dict, isACConnected: isACConnected)
             }
         }
 
@@ -290,6 +296,7 @@ public final class BatteryMonitor {
             temperatureC: tempC,
             cellVoltagesMV: cellVoltages,
             notChargingReason: notChargingReason,
+            adapter: adapter,
             timestamp: timestamp
         )
     }

@@ -98,6 +98,19 @@ func handleStatus(jsonOutput: Bool) {
         tempDetails = String(format: "\n  Battery Temp:       %.1f°C (%.1f°F)", t, fahrenheit)
     }
     
+    let adp = status.adapter
+    let adapterLines: String
+    if adp.isConnected {
+        let pdoBody = adp.pdoMenuSummary.replacingOccurrences(of: "PDO Menu: ", with: "")
+        adapterLines = """
+          Power Source:       \(adp.contractHeadline)
+          Live VBUS & Load:   \(adp.liveRailSummary)
+          USB-PD PDO Menu:    \(pdoBody)
+        """
+    } else {
+        adapterLines = "  Power Source:       \(adp.contractHeadline)"
+    }
+
     print("""
     ========================================================================
     ⚡ CHARGEPLAN POWER TELEMETRY & CONTROLLER
@@ -105,6 +118,7 @@ func handleStatus(jsonOutput: Bool) {
       Battery Level:      \(String(format: "%.2f%%", status.exactPercent)) (\(chargingStr))
       Target Limit:       \(cfg.targetLimit)% \(cfg.driftEnabled ? "(Drift -\(cfg.driftMargin)%)" : "(Strict)")
       Control Mode:       \(governorMode)\(ceilingLine)
+    \(adapterLines)
       Health Condition:   [\(bar)] \(status.healthPercent)%
       Cycle Count:        \(status.cycleCount) cycles
       Voltage & Current:  \(status.voltageMV) mV  •  \(status.amperageMA) mA (\(wattageStr))

@@ -46,6 +46,7 @@ public enum ChargeReport {
                 "not_charging_reason": batt.notChargingReason,
                 "serial_number": batt.serialNumber
             ],
+            "adapter": batt.adapter.reportDictionary,
             "governor": [
                 "version": ChargePlanVersion,
                 "target_limit": config.targetLimit,
