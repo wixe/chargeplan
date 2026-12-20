@@ -565,6 +565,35 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         win.setFrame(frame, display: true)
     }
     
+    private static let iconLegendRows: [String] = [
+        "⚡ Charging — accepting power",
+        "🔌 Pass-Through — AC hold, 0 W",
+        "🔋 On Battery — unplugged",
+        "⠋ Refreshing — syncing status",
+        "❗ No Daemon — install/restart",
+        "⚠️ DRP / <20W — hub or low W"
+    ]
+
+    private static func makeLegendBox(frame: NSRect, unit: CGFloat) -> NSBox {
+        let box = NSBox(frame: frame)
+        box.title = "Icon Legend (Reference)"
+        box.contentViewMargins = NSSize(width: unit, height: unit * 0.5)
+        let bounds = box.contentView?.bounds ?? .zero
+        let rows = iconLegendRows
+        let rowH = floor(bounds.height / CGFloat(rows.count))
+        let rowW = bounds.width - unit * 2
+        for (idx, text) in rows.enumerated() {
+            let y = bounds.height - rowH * CGFloat(idx + 1)
+            let lbl = NSTextField(labelWithString: text)
+            lbl.font = NSFont.systemFont(ofSize: 9.5, weight: .regular)
+            lbl.textColor = .secondaryLabelColor
+            lbl.lineBreakMode = .byTruncatingTail
+            lbl.frame = NSRect(x: unit, y: y, width: rowW, height: rowH)
+            box.contentView?.addSubview(lbl)
+        }
+        return box
+    }
+
     @objc private func showSettingsWindow() {
         if settingsWindow == nil {
             // 6pt grid. Controls take the left 2/3. The graph column is the right 1/3.
@@ -581,7 +610,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             let battH = unit * 20
             let adapterH = unit * 16
             let graphBoxH = unit * 44
-            let legendBoxH = unit * 36
+            let legendBoxH = unit * 21
             let columnH = graphBoxH + gutter + legendBoxH
             let controlX = margin
             let graphX = margin + controlW + gutter
@@ -769,33 +798,11 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                 graphBox.contentView?.addSubview(batteryGraphView)
             }
             
-            let legendBox = NSBox(frame: NSRect(x: graphX, y: columnsY, width: graphColW, height: legendBoxH))
-            legendBox.title = "Power Status & Alerts"
-            legendBox.contentViewMargins = NSSize(width: unit, height: unit)
+            let legendBox = Self.makeLegendBox(
+                frame: NSRect(x: graphX, y: columnsY, width: graphColW, height: legendBoxH),
+                unit: unit
+            )
             content.addSubview(legendBox)
-            let legendBounds = legendBox.contentView?.bounds ?? .zero
-            let legendEntries: [(String, NSColor)] = [
-                ("⚡ Charging\nCells accepting current", .labelColor),
-                ("🔌 AC Pass-Through\nWall power hold, 0 W", .labelColor),
-                ("🔋 On Battery\nAdapter disconnected", .labelColor),
-                ("⠋ Refreshing\nSyncing daemon / USB-C PD", .secondaryLabelColor),
-                ("❗ Daemon Stopped\nClick Install / Restart Daemon", .systemOrange),
-                ("⚠️ DRP / <20W Alert\nHub reversed or low-watt source", .systemRed)
-            ]
-            let legendGap: CGFloat = 3
-            let legendRowH = floor((legendBounds.height - legendGap * CGFloat(legendEntries.count - 1)) / CGFloat(legendEntries.count))
-            let legendRowW = legendBounds.width - unit * 2
-            for (idx, entry) in legendEntries.enumerated() {
-                let rowY = legendBounds.height - legendRowH * CGFloat(idx + 1) - legendGap * CGFloat(idx)
-                let lbl = NSTextField(labelWithString: entry.0)
-                lbl.font = NSFont.systemFont(ofSize: 9.5, weight: .regular)
-                lbl.textColor = entry.1
-                lbl.cell?.wraps = true
-                lbl.lineBreakMode = .byWordWrapping
-                lbl.maximumNumberOfLines = 2
-                lbl.frame = NSRect(x: unit, y: rowY, width: legendRowW, height: legendRowH)
-                legendBox.contentView?.addSubview(lbl)
-            }
             
             let cfg = ConfigManager.shared.load()
             let capH = unit * 4
