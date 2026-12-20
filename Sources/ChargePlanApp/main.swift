@@ -581,7 +581,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             let battH = unit * 20
             let adapterH = unit * 16
             let graphBoxH = unit * 44
-            let legendBoxH = unit * 21
+            let legendBoxH = unit * 36
             let columnH = graphBoxH + gutter + legendBoxH
             let controlX = margin
             let graphX = margin + controlW + gutter
@@ -770,37 +770,32 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             }
             
             let legendBox = NSBox(frame: NSRect(x: graphX, y: columnsY, width: graphColW, height: legendBoxH))
-            legendBox.title = "Power Status"
+            legendBox.title = "Power Status & Alerts"
             legendBox.contentViewMargins = NSSize(width: unit, height: unit)
             content.addSubview(legendBox)
             let legendBounds = legendBox.contentView?.bounds ?? .zero
-            let legendRowH = unit * 5
+            let legendEntries: [(String, NSColor)] = [
+                ("⚡ Charging\nCells accepting current", .labelColor),
+                ("🔌 AC Pass-Through\nWall power hold, 0 W", .labelColor),
+                ("🔋 On Battery\nAdapter disconnected", .labelColor),
+                ("⠋ Refreshing\nSyncing daemon / USB-C PD", .secondaryLabelColor),
+                ("❗ Daemon Stopped\nClick Install / Restart Daemon", .systemOrange),
+                ("⚠️ DRP / <20W Alert\nHub reversed or low-watt source", .systemRed)
+            ]
+            let legendGap: CGFloat = 3
+            let legendRowH = floor((legendBounds.height - legendGap * CGFloat(legendEntries.count - 1)) / CGFloat(legendEntries.count))
             let legendRowW = legendBounds.width - unit * 2
-            let legendRowY = (0..<3).map { legendBounds.height - legendRowH * CGFloat($0 + 1) - unit * CGFloat($0) }
-            
-            let leg1 = NSTextField(labelWithString: "⚡ Charging\nCells accepting current")
-            leg1.font = NSFont.systemFont(ofSize: 10, weight: .regular)
-            leg1.cell?.wraps = true
-            leg1.lineBreakMode = .byWordWrapping
-            leg1.maximumNumberOfLines = 2
-            leg1.frame = NSRect(x: unit, y: legendRowY[0], width: legendRowW, height: legendRowH)
-            legendBox.contentView?.addSubview(leg1)
-            
-            let leg2 = NSTextField(labelWithString: "🔌 AC Pass-Through\nWall power hold, 0 W")
-            leg2.font = NSFont.systemFont(ofSize: 10, weight: .regular)
-            leg2.cell?.wraps = true
-            leg2.lineBreakMode = .byWordWrapping
-            leg2.maximumNumberOfLines = 2
-            leg2.frame = NSRect(x: unit, y: legendRowY[1], width: legendRowW, height: legendRowH)
-            legendBox.contentView?.addSubview(leg2)
-            
-            let leg3 = NSTextField(labelWithString: "🔋 On Battery\nAdapter disconnected")
-            leg3.font = NSFont.systemFont(ofSize: 10, weight: .regular)
-            leg3.cell?.wraps = true
-            leg3.lineBreakMode = .byWordWrapping
-            leg3.maximumNumberOfLines = 2
-            leg3.frame = NSRect(x: unit, y: legendRowY[2], width: legendRowW, height: legendRowH)
-            legendBox.contentView?.addSubview(leg3)
+            for (idx, entry) in legendEntries.enumerated() {
+                let rowY = legendBounds.height - legendRowH * CGFloat(idx + 1) - legendGap * CGFloat(idx)
+                let lbl = NSTextField(labelWithString: entry.0)
+                lbl.font = NSFont.systemFont(ofSize: 9.5, weight: .regular)
+                lbl.textColor = entry.1
+                lbl.cell?.wraps = true
+                lbl.lineBreakMode = .byWordWrapping
+                lbl.maximumNumberOfLines = 2
+                lbl.frame = NSRect(x: unit, y: rowY, width: legendRowW, height: legendRowH)
+                legendBox.contentView?.addSubview(lbl)
+            }
             
             let cfg = ConfigManager.shared.load()
             let capH = unit * 4
