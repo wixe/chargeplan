@@ -303,6 +303,25 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         let backendName = daemonInfo.backend ?? fallbackHardware.modeName
         let iconPrefix = menuBarSymbol(for: status)
         applyMenuBarTitle(percent: status.percent, target: cfg.targetLimit, status: status, daemonRunning: daemonActive)
+
+        if status.adapter.isDRPRoleReversed {
+            let portTxt = status.adapter.portNumber.map { "Port \($0)" } ?? "USB-C"
+            let warnTitle = NSMenuItem(
+                title: "⚠️ Mac is Powering Your USB-C Hub (\(portTxt) — Not Charging!)",
+                action: nil,
+                keyEquivalent: ""
+            )
+            warnTitle.isEnabled = false
+            menu.addItem(warnTitle)
+            let warnFix = NSMenuItem(
+                title: "   Fix: Unplug USB-C from Mac 3s → Power hub first → Replug",
+                action: nil,
+                keyEquivalent: ""
+            )
+            warnFix.isEnabled = false
+            menu.addItem(warnFix)
+            menu.addItem(.separator())
+        }
         
         if let rel = latestRelease, UpdateChecker.isVersion(rel.version, newerThan: ChargePlanVersion) {
             let updateItem = NSMenuItem(title: "⬆️ Update Available (\(rel.tagName))…", action: #selector(triggerAppUpdate), keyEquivalent: "")

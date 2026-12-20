@@ -3,7 +3,7 @@ import Foundation
 import AppKit
 #endif
 
-public let ChargePlanVersion = "0.4.19"
+public let ChargePlanVersion = "0.4.20"
 
 public struct ReleaseInfo: Codable, Equatable {
     public let version: String
