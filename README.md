@@ -1,8 +1,13 @@
-# ChargePlan ⚡🔋
+<p align="left">
+  <img src="assets/AppIcon_1024.png" width="84" height="84" alt="ChargePlan Icon" />
+</p>
+
+# ChargePlan
 
 > **Native, featherweight battery governor for Apple Silicon.** Stop battery degradation, prevent hardware charge creep, and maintain custom charge ceilings with closed-loop telemetry.
 
 [![Build](https://github.com/wixe/chargeplan/actions/workflows/build.yml/badge.svg)](https://github.com/wixe/chargeplan/actions)
+[![Release](https://img.shields.io/github/v/release/wixe/chargeplan?color=10b981)](https://github.com/wixe/chargeplan/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-macOS%2013%2B%20%7C%20Apple%20Silicon-blue.svg)](https://apple.com/macos)
 [![Swift](https://img.shields.io/badge/Swift-5.9%20%7C%206.0-orange.svg)](https://swift.org)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
