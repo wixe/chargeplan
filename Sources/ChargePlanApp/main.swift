@@ -19,6 +19,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         let amperageMA: Int?
         let adapterWatts: Int?
         let adapterUnderpowered: Bool
+        let drpRoleReversed: Bool
     }
 
     private struct MenuBarRenderState: Equatable {
@@ -191,6 +192,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                 let adp = obj["adapter"] as? [String: Any]
                 let adpWatts = adp?["watts"] as? Int
                 let underpowered = (adp?["underpowered_for_cold_boot"] as? Bool) ?? false
+                let drpRev = (adp?["drp_role_reversed"] as? Bool) ?? false
                 return DaemonSnapshot(
                     running: true,
                     mode: mode,
@@ -204,7 +206,8 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                     isACConnected: batt?["is_ac_connected"] as? Bool,
                     amperageMA: batt?["amperage_ma"] as? Int,
                     adapterWatts: adpWatts,
-                    adapterUnderpowered: underpowered
+                    adapterUnderpowered: underpowered,
+                    drpRoleReversed: drpRev
                 )
             }
             return DaemonSnapshot(
@@ -220,7 +223,8 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                 isACConnected: nil,
                 amperageMA: nil,
                 adapterWatts: nil,
-                adapterUnderpowered: false
+                adapterUnderpowered: false,
+                drpRoleReversed: false
             )
         }
     }
@@ -256,6 +260,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                     isACConnected: ac,
                     adapterWatts: snap.adapterWatts,
                     adapterUnderpowered: snap.adapterUnderpowered,
+                    drpRoleReversed: snap.drpRoleReversed,
                     daemonRunning: snap.running
                 )
                 batteryGraphView.addSample(percent: exact, targetLimit: target, isCharging: charging)
@@ -446,7 +451,10 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         let legendItems = [
             ("⚡", "Charging", "Cells actively accepting power to target"),
             ("🔌", "AC Pass-Through", "Wall power idle hold (0.00W battery stress)"),
-            ("🔋", "On Battery", "Discharging, AC adapter disconnected")
+            ("🔋", "On Battery", "Discharging, AC adapter disconnected"),
+            ("⠋", "Refreshing", "Syncing daemon status or settling USB-C PD negotiation"),
+            ("❗", "Daemon Stopped", "Background daemon not running — open ChargePlan to restart"),
+            ("⚠️ DRP", "Role Reversed", "Mac is powering the USB-C hub instead of charging — unplug 3s, power hub first, then replug")
         ]
         for (icon, title, desc) in legendItems {
             let item = NSMenuItem(title: "\(icon)  \(title) — \(desc)", action: nil, keyEquivalent: "")
