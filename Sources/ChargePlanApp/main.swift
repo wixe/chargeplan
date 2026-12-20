@@ -58,6 +58,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     private var latestRelease: ReleaseInfo?
     private var isUpdatingApp: Bool = false
     private var isAutoSyncingDaemon: Bool = false
+    private var lastDaemonRunning: Bool = true
     private var menuIsOpen = false
     private var replacingMenu = false
     private var controlNotice: String?
@@ -228,20 +229,23 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                let ac = snap.isACConnected {
                 let target = snap.targetLimit ?? ConfigManager.shared.load().targetLimit
                 let amp = snap.amperageMA ?? 0
-                let symbol = (charging || amp > 50) ? "⚡" : (ac ? "🔌" : "🔋")
+                self.lastDaemonRunning = snap.running
+                let symbol = snap.running ? ((charging || amp > 50) ? "⚡" : (ac ? "🔌" : "🔋")) : "❗"
                 applyMenuBarSummary(
                     symbol: symbol,
                     percent: pct,
                     target: target,
                     isACConnected: ac,
                     adapterWatts: snap.adapterWatts,
-                    adapterUnderpowered: snap.adapterUnderpowered
+                    adapterUnderpowered: snap.adapterUnderpowered,
+                    daemonRunning: snap.running
                 )
                 batteryGraphView.addSample(percent: exact, targetLimit: target, isCharging: charging)
             } else {
+                self.lastDaemonRunning = snap.running
                 let status = monitor.getCurrentStatus()
                 let cfg = ConfigManager.shared.load()
-                applyMenuBarTitle(percent: status.percent, target: cfg.targetLimit, status: status)
+                applyMenuBarTitle(percent: status.percent, target: cfg.targetLimit, status: status, daemonRunning: snap.running)
                 batteryGraphView.addSample(percent: status.exactPercent, targetLimit: cfg.targetLimit, isCharging: status.isCharging)
             }
 
@@ -268,10 +272,11 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         let cfg = ConfigManager.shared.load()
         let daemonInfo = fetchDaemonStatus()
         let daemonActive = daemonInfo.running
+        self.lastDaemonRunning = daemonActive
         let govMode = daemonInfo.mode
         let backendName = daemonInfo.backend ?? fallbackHardware.modeName
         let iconPrefix = menuBarSymbol(for: status)
-        applyMenuBarTitle(percent: status.percent, target: cfg.targetLimit, status: status)
+        applyMenuBarTitle(percent: status.percent, target: cfg.targetLimit, status: status, daemonRunning: daemonActive)
         
         if let rel = latestRelease, UpdateChecker.isVersion(rel.version, newerThan: ChargePlanVersion) {
             let updateItem = NSMenuItem(title: "⬆️ Update Available (\(rel.tagName))…", action: #selector(triggerAppUpdate), keyEquivalent: "")
@@ -1284,16 +1289,18 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
     
     /// Orange while plugged in above the saved setpoint or on an underpowered (<20W / 5V) adapter.
-    private func applyMenuBarTitle(percent: Int, target: Int, status: BatteryStatus) {
+    private func applyMenuBarTitle(percent: Int, target: Int, status: BatteryStatus, daemonRunning: Bool? = nil) {
         let adp = status.adapter
+        let isRunning = daemonRunning ?? self.lastDaemonRunning
         applyMenuBarSummary(
-            symbol: menuBarSymbol(for: status),
+            symbol: isRunning ? menuBarSymbol(for: status) : "❗",
             percent: percent,
             target: target,
             isACConnected: status.isACConnected,
             adapterWatts: adp.isConnected && adp.watts > 0 ? adp.watts : nil,
             adapterUnderpowered: adp.isUnderpoweredForColdBoot,
-            drpRoleReversed: adp.isDRPRoleReversed
+            drpRoleReversed: adp.isDRPRoleReversed,
+            daemonRunning: isRunning
         )
     }
 
@@ -1304,9 +1311,11 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         isACConnected: Bool,
         adapterWatts: Int? = nil,
         adapterUnderpowered: Bool = false,
-        drpRoleReversed: Bool = false
+        drpRoleReversed: Bool = false,
+        daemonRunning: Bool = true
     ) {
         guard let button = statusItem.button else { return }
+        let displaySymbol = daemonRunning ? symbol : "❗"
         let wattsSuffix: String
         if drpRoleReversed {
             wattsSuffix = " · ⚠️ DRP"
@@ -1315,8 +1324,8 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         } else {
             wattsSuffix = ""
         }
-        let title = "\(symbol) \(percent)% → \(target)%\(wattsSuffix)"
-        let highlightOrange = drpRoleReversed || (isACConnected && percent > target) || (isACConnected && adapterUnderpowered)
+        let title = "\(displaySymbol) \(percent)% → \(target)%\(wattsSuffix)"
+        let highlightOrange = !daemonRunning || drpRoleReversed || (isACConnected && percent > target) || (isACConnected && adapterUnderpowered)
         let nextRender = MenuBarRenderState(title: title, isHighlightedOrange: highlightOrange)
         guard lastMenuBarRender != nextRender else { return }
         lastMenuBarRender = nextRender

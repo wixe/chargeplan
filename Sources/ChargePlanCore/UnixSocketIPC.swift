@@ -248,7 +248,10 @@ public final class UnixSocketServer {
             }
 
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) {
-                exit(0)
+                let res = Shell.run("/bin/launchctl", ["kickstart", "-k", "system/\(ChargePlanLayout.daemonLabel)"])
+                if res.exitCode != 0 {
+                    exit(0)
+                }
             }
 
             return "{\"success\":true,\"message\":\"ChargePlanDaemon & CLI updated. Restarting via launchd...\"}\n"
@@ -303,7 +306,10 @@ public final class UnixSocketServer {
                 SignedBinary.stripQuarantineAndSign(ChargePlanLayout.cliBinary)
 
                 DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) {
-                    exit(0)
+                    let res = Shell.run("/bin/launchctl", ["kickstart", "-k", "system/\(ChargePlanLayout.daemonLabel)"])
+                    if res.exitCode != 0 {
+                        exit(0)
+                    }
                 }
             }
 

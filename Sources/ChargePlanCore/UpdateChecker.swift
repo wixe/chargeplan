@@ -3,7 +3,7 @@ import Foundation
 import AppKit
 #endif
 
-public let ChargePlanVersion = "0.4.14"
+public let ChargePlanVersion = "0.4.15"
 
 public struct ReleaseInfo: Codable, Equatable {
     public let version: String
@@ -405,6 +405,16 @@ public final class UpdateChecker {
             }
         }
         
+        // Wait briefly for the restarted daemon socket to come back online so the relaunched app
+        // immediately sees the active daemon instead of flashing "Install Daemon".
+        let daemonWaitDeadline = Date().addingTimeInterval(2.5)
+        while Date() < daemonWaitDeadline {
+            if let resp = UnixSocketClient.send("STATUS"), resp.contains("version") || resp.contains("running") || resp.contains("percent") {
+                break
+            }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+
         // Clear cached update so newly launched app checks current status cleanly
         clearCache()
         

@@ -132,6 +132,8 @@ Running `chargeplan status` displays high-precision hardware diagnostics:
 | **⚡** | **Charging** | Battery cells are actively accepting power and charging towards configured limit |
 | **🔌** | **AC Pass-Through** | Wall power connected; cell charging inhibited (`0 mA`, `0.00W` battery stress) |
 | **🔋** | **On Battery** | Discharging on battery power; AC adapter disconnected |
+| **❗** | **Daemon Stopped** | Background controller daemon is not running — open ChargePlan to install/restart it |
+| **⚠️ DRP** | **DRP Role Reversed** | USB-C Dual-Role Power hub negotiated backwards (`FedPortPowerRole = 1`, Mac powering hub) — unplug USB-C for 3s, power hub first, then replug |
 
 ---
 
