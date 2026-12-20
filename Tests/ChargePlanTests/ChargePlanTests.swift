@@ -525,10 +525,36 @@ final class ChargePlanTests: XCTestCase {
         XCTAssertTrue(strip8W.contractHeadline.contains("⚠️"))
         XCTAssertTrue(strip8W.pdoMenuSummary.contains("5V-only"))
 
-        // 3. Disconnected state preserves system load cleanly
+        // 3. Disconnected state preserves system load cleanly (no FedPortPowerRole == 1)
         let unplugged = PowerAdapterTelemetry.parse(fromSmartBatteryDict: samoDict, isACConnected: false)
         XCTAssertFalse(unplugged.isConnected)
         XCTAssertEqual(unplugged.kind, .disconnected)
         XCTAssertEqual(unplugged.systemLoadMW, 3458)
+        XCTAssertFalse(unplugged.isDRPRoleReversed)
+
+        // 4. DRP Hub Power-Role Reversal (Mac stuck in Source role: FedPortPowerRole == 1)
+        let drpReversedDict: [String: Any] = [
+            "PowerTelemetryData": ["SystemLoad": 2060],
+            "FedDetails": [
+                ["FedExternalConnected": 0, "FedDualRolePower": 0, "FedPortPowerRole": 0],
+                [
+                    "FedExternalConnected": 1,
+                    "FedDualRolePower": 1,
+                    "FedPortPowerRole": 1,
+                    "FedVendorID": 1406,
+                    "FedProductID": 8195
+                ]
+            ]
+        ]
+        let reversed = PowerAdapterTelemetry.parse(fromSmartBatteryDict: drpReversedDict, isACConnected: false)
+        XCTAssertFalse(reversed.isConnected)
+        XCTAssertTrue(reversed.isDRPRoleReversed)
+        XCTAssertTrue(reversed.isDualRolePort)
+        XCTAssertEqual(reversed.portNumber, 2)
+        XCTAssertEqual(reversed.usbIDTag, "057e:2003")
+        XCTAssertEqual(reversed.compactMenuBarBadge, "⚠️DRP")
+        XCTAssertTrue(reversed.contractHeadline.contains("DRP Hub Power-Role Reversed"))
+        XCTAssertTrue(reversed.menuBarSubmenuTitle.contains("DRP Reversed"))
+        XCTAssertEqual(reversed.reportDictionary["drp_role_reversed"] as? Bool, true)
     }
 }

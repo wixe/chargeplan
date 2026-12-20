@@ -87,6 +87,7 @@ public struct PowerAdapterTelemetry: Codable, Equatable, Sendable {
     public let vendorID: Int?
     public let productID: Int?
     public let slowChargingReason: Int
+    public let isDRPRoleReversed: Bool
 
     public init(
         isConnected: Bool,
@@ -109,7 +110,8 @@ public struct PowerAdapterTelemetry: Codable, Equatable, Sendable {
         isDualRolePort: Bool = false,
         vendorID: Int? = nil,
         productID: Int? = nil,
-        slowChargingReason: Int = 0
+        slowChargingReason: Int = 0,
+        isDRPRoleReversed: Bool = false
     ) {
         self.isConnected = isConnected
         self.kind = kind
@@ -132,6 +134,7 @@ public struct PowerAdapterTelemetry: Codable, Equatable, Sendable {
         self.vendorID = vendorID
         self.productID = productID
         self.slowChargingReason = slowChargingReason
+        self.isDRPRoleReversed = isDRPRoleReversed
     }
 
     public static let disconnected = PowerAdapterTelemetry(isConnected: false, kind: .disconnected)
@@ -224,11 +227,19 @@ public struct PowerAdapterTelemetry: Codable, Equatable, Sendable {
     }
 
     public var compactMenuBarBadge: String? {
+        if isDRPRoleReversed { return "⚠️DRP" }
         guard isConnected, watts > 0 else { return nil }
         return "\(watts)W"
     }
 
     public var menuBarSubmenuTitle: String {
+        if isDRPRoleReversed {
+            var details: [String] = []
+            if let port = portNumber { details.append("Port \(port)") }
+            if let idTag = usbIDTag { details.append(idTag) }
+            let meta = details.isEmpty ? "" : " (\(details.joined(separator: " · ")))"
+            return "⚠️ DRP Reversed: Mac Powering Hub\(meta) — Replug"
+        }
         guard isConnected else {
             return "🔋 Power Source: Battery (Unplugged)"
         }
@@ -244,6 +255,14 @@ public struct PowerAdapterTelemetry: Codable, Equatable, Sendable {
     }
 
     public var contractHeadline: String {
+        if isDRPRoleReversed {
+            var details: [String] = []
+            if let port = portNumber { details.append("Port \(port)") }
+            if let idTag = usbIDTag { details.append(idTag) }
+            let meta = details.isEmpty ? "" : " (\(details.joined(separator: " · ")) — replug USB-C)"
+            let loadStr = systemLoadMW > 0 ? String(format: "  •  Mac System Load: %.2fW", Double(systemLoadMW) / 1000.0) : ""
+            return "⚠️ DRP Hub Power-Role Reversed — Mac is powering hub!\(meta)\(loadStr)"
+        }
         guard isConnected else {
             let loadStr = systemLoadMW > 0 ? String(format: "  •  Mac System Load: %.2fW", Double(systemLoadMW) / 1000.0) : ""
             return "🔋 Disconnected — Running on Battery\(loadStr)"
@@ -323,6 +342,7 @@ public struct PowerAdapterTelemetry: Codable, Equatable, Sendable {
             "system_load_mw": systemLoadMW,
             "power_tier": powerTier,
             "is_dual_role_port": isDualRolePort,
+            "drp_role_reversed": isDRPRoleReversed,
             "underpowered_for_cold_boot": isUnderpoweredForColdBoot,
             "severe_voltage_sag": hasSevereVoltageSag,
             "slow_charging_reason": slowChargingReason,
@@ -357,6 +377,32 @@ public struct PowerAdapterTelemetry: Codable, Equatable, Sendable {
         let rawSystemLoad = max(0, signedInt(telemetryDict?["SystemLoad"]) ?? 0)
 
         guard isACConnected else {
+            // Detect USB-C DRP hub power-role reversal: hub is physically attached (FedExternalConnected == 1),
+            // Dual-Role Power (FedDualRolePower == 1), and Mac negotiated as Source (FedPortPowerRole == 1)
+            // instead of Sink — leaving the Mac silently draining on battery while powering the hub!
+            if let fedArray = dict["FedDetails"] as? [[String: Any]] {
+                for (idx, portDict) in fedArray.enumerated() {
+                    let extConn = boolVal(portDict["FedExternalConnected"]) ?? false
+                    let isDRP = boolVal(portDict["FedDualRolePower"]) ?? false
+                    let role = signedInt(portDict["FedPortPowerRole"]) ?? 0
+                    if extConn && isDRP && role == 1 {
+                        let revRev = signedInt(portDict["FedPdSpecRevision"]).flatMap { $0 > 0 ? $0 : nil }
+                        let revVID = signedInt(portDict["FedVendorID"]).flatMap { $0 > 0 ? $0 : nil }
+                        let revPID = signedInt(portDict["FedProductID"]).flatMap { $0 > 0 ? $0 : nil }
+                        return PowerAdapterTelemetry(
+                            isConnected: false,
+                            kind: .disconnected,
+                            systemLoadMW: rawSystemLoad,
+                            portNumber: idx + 1,
+                            pdSpecRevision: revRev,
+                            isDualRolePort: true,
+                            vendorID: revVID,
+                            productID: revPID,
+                            isDRPRoleReversed: true
+                        )
+                    }
+                }
+            }
             return PowerAdapterTelemetry(
                 isConnected: false,
                 kind: .disconnected,

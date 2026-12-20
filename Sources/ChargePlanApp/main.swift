@@ -367,7 +367,10 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             let offItem = NSMenuItem(title: adp.contractHeadline, action: nil, keyEquivalent: "")
             offItem.isEnabled = false
             adapterMenu.addItem(offItem)
-            let hintItem = NSMenuItem(title: "Plug in a USB-C / MagSafe charger to inspect live PD negotiation", action: nil, keyEquivalent: "")
+            let hintTitle = adp.isDRPRoleReversed
+                ? "Fix: Unplug USB-C from Mac for 3s, power hub first, then replug"
+                : "Plug in a USB-C / MagSafe charger to inspect live PD negotiation"
+            let hintItem = NSMenuItem(title: hintTitle, action: nil, keyEquivalent: "")
             hintItem.isEnabled = false
             adapterMenu.addItem(hintItem)
         }
@@ -987,7 +990,9 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
 
         let adp = status.adapter
         adapterHeadlineLabel?.stringValue = adp.contractHeadline
-        if !adp.isConnected {
+        if adp.isDRPRoleReversed {
+            adapterHeadlineLabel?.textColor = .systemRed
+        } else if !adp.isConnected {
             adapterHeadlineLabel?.textColor = .secondaryLabelColor
         } else if adp.isUnderpoweredForColdBoot {
             adapterHeadlineLabel?.textColor = .systemOrange
@@ -1287,7 +1292,8 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             target: target,
             isACConnected: status.isACConnected,
             adapterWatts: adp.isConnected && adp.watts > 0 ? adp.watts : nil,
-            adapterUnderpowered: adp.isUnderpoweredForColdBoot
+            adapterUnderpowered: adp.isUnderpoweredForColdBoot,
+            drpRoleReversed: adp.isDRPRoleReversed
         )
     }
 
@@ -1297,17 +1303,20 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         target: Int,
         isACConnected: Bool,
         adapterWatts: Int? = nil,
-        adapterUnderpowered: Bool = false
+        adapterUnderpowered: Bool = false,
+        drpRoleReversed: Bool = false
     ) {
         guard let button = statusItem.button else { return }
         let wattsSuffix: String
-        if isACConnected, let w = adapterWatts, w > 0 {
+        if drpRoleReversed {
+            wattsSuffix = " · ⚠️ DRP"
+        } else if isACConnected, let w = adapterWatts, w > 0 {
             wattsSuffix = adapterUnderpowered ? " · \(w)W ⚠️" : " · \(w)W"
         } else {
             wattsSuffix = ""
         }
         let title = "\(symbol) \(percent)% → \(target)%\(wattsSuffix)"
-        let highlightOrange = (isACConnected && percent > target) || (isACConnected && adapterUnderpowered)
+        let highlightOrange = drpRoleReversed || (isACConnected && percent > target) || (isACConnected && adapterUnderpowered)
         let nextRender = MenuBarRenderState(title: title, isHighlightedOrange: highlightOrange)
         guard lastMenuBarRender != nextRender else { return }
         lastMenuBarRender = nextRender
