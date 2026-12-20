@@ -59,6 +59,11 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     private var isUpdatingApp: Bool = false
     private var isAutoSyncingDaemon: Bool = false
     private var lastDaemonRunning: Bool = true
+    private var isRefreshingStatus: Bool = false
+    private var startupGraceUntil: Date = Date().addingTimeInterval(3.0)
+    private var spinnerTimer: Timer?
+    private var spinnerIndex: Int = 0
+    private static let spinnerFrames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
     private var menuIsOpen = false
     private var replacingMenu = false
     private var controlNotice: String?
@@ -86,7 +91,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            button.title = "⚡ --%"
+            button.title = "⠋ --%"
             button.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         }
         statusMenu.delegate = self
@@ -97,7 +102,16 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             setLaunchAtLogin(true)
         }
         
+        startupGraceUntil = Date().addingTimeInterval(3.0)
         backgroundTick()
+        if !lastDaemonRunning {
+            startRefreshSpinner(for: 3.0)
+            for delayMs in [500, 1200, 2200, 3100] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
+                    self?.backgroundTick()
+                }
+            }
+        }
         registerLiveAdapterNotifications()
         
         // Background check for updates (cached 24h, 0 overhead)
@@ -135,6 +149,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
 
     /// Captures multi-stage USB-C PD negotiation (5V CC attach -> SOP PD contract -> PMU settle) live.
     private func handleAdapterChangeBurst() {
+        startRefreshSpinner(for: 1.05)
         let immediate = monitor.getCurrentStatus(maxAge: 0)
         let cfg = ConfigManager.shared.load()
         applyMenuBarTitle(percent: immediate.percent, target: cfg.targetLimit, status: immediate)
@@ -230,6 +245,9 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                 let target = snap.targetLimit ?? ConfigManager.shared.load().targetLimit
                 let amp = snap.amperageMA ?? 0
                 self.lastDaemonRunning = snap.running
+                if snap.running && !self.isAutoSyncingDaemon && Date() < self.startupGraceUntil {
+                    self.stopRefreshSpinner()
+                }
                 let symbol = snap.running ? ((charging || amp > 50) ? "⚡" : (ac ? "🔌" : "🔋")) : "❗"
                 applyMenuBarSummary(
                     symbol: symbol,
@@ -910,6 +928,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         guard !upToDate else { return }
         
         isAutoSyncingDaemon = true
+        startRefreshSpinner(for: 3.0)
         lastAutoSyncAttempt = Date()
         let bundled = bundledCLIBinaryPath()
         
@@ -924,6 +943,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isAutoSyncingDaemon = false
+                self.stopRefreshSpinner()
                 if ok {
                     self.rebuildMenu()
                     self.refreshSettingsWindow()
@@ -964,6 +984,10 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                 daemonBadgeLabel?.textColor = .systemOrange
                 installDaemonButton?.title = "Update Daemon"
             }
+        } else if isRefreshingStatus || Date() < startupGraceUntil {
+            daemonBadgeLabel?.stringValue = "⏳ Refreshing Background Daemon Status…"
+            daemonBadgeLabel?.textColor = .secondaryLabelColor
+            installDaemonButton?.title = "Checking…"
         } else {
             daemonBadgeLabel?.stringValue = "⚠️ Background Daemon Not Running — Click 'Install Background Daemon' below"
             daemonBadgeLabel?.textColor = .systemOrange
@@ -1315,7 +1339,11 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
         daemonRunning: Bool = true
     ) {
         guard let button = statusItem.button else { return }
-        let displaySymbol = daemonRunning ? symbol : "❗"
+        let inGrace = !daemonRunning && Date() < startupGraceUntil
+        let showSpinner = isRefreshingStatus || isAutoSyncingDaemon || inGrace
+        let displaySymbol = showSpinner
+            ? Self.spinnerFrames[spinnerIndex % Self.spinnerFrames.count]
+            : (daemonRunning ? symbol : "❗")
         let wattsSuffix: String
         if drpRoleReversed {
             wattsSuffix = " · ⚠️ DRP"
@@ -1325,7 +1353,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             wattsSuffix = ""
         }
         let title = "\(displaySymbol) \(percent)% → \(target)%\(wattsSuffix)"
-        let highlightOrange = !daemonRunning || drpRoleReversed || (isACConnected && percent > target) || (isACConnected && adapterUnderpowered)
+        let highlightOrange = (!daemonRunning && !showSpinner) || drpRoleReversed || (isACConnected && percent > target) || (isACConnected && adapterUnderpowered)
         let nextRender = MenuBarRenderState(title: title, isHighlightedOrange: highlightOrange)
         guard lastMenuBarRender != nextRender else { return }
         lastMenuBarRender = nextRender
@@ -1336,6 +1364,30 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             .foregroundColor: color,
             .font: font
         ])
+    }
+
+    private func startRefreshSpinner(for duration: TimeInterval) {
+        isRefreshingStatus = true
+        if spinnerTimer == nil {
+            spinnerTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isRefreshingStatus else { return }
+                    self.spinnerIndex = (self.spinnerIndex + 1) % Self.spinnerFrames.count
+                    self.updateMenuBarTitleOnly()
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+            guard let self, !self.isAutoSyncingDaemon else { return }
+            self.stopRefreshSpinner()
+        }
+    }
+
+    private func stopRefreshSpinner() {
+        isRefreshingStatus = false
+        spinnerTimer?.invalidate()
+        spinnerTimer = nil
+        updateMenuBarTitleOnly()
     }
 
     @objc private func quitApp() {
