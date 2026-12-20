@@ -261,6 +261,9 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
                 batteryGraphView.addSample(percent: exact, targetLimit: target, isCharging: charging)
             } else {
                 self.lastDaemonRunning = snap.running
+                if !snap.running && Date() < self.startupGraceUntil && !self.isRefreshingStatus {
+                    self.startRefreshSpinner(for: max(0.5, self.startupGraceUntil.timeIntervalSinceNow))
+                }
                 let status = monitor.getCurrentStatus()
                 let cfg = ConfigManager.shared.load()
                 applyMenuBarTitle(percent: status.percent, target: cfg.targetLimit, status: status, daemonRunning: snap.running)
@@ -1189,6 +1192,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     }
     
     @objc private func triggerAppUpdate() {
+        startRefreshSpinner(for: 15.0)
         showSettingsWindow()
         guard let release = latestRelease, UpdateChecker.isVersion(release.version, newerThan: ChargePlanVersion) else { return }
         guard let dmgUrl = URL(string: release.dmgUrl) else { return }
