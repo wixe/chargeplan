@@ -27,6 +27,9 @@ strip -x "$APP_BUNDLE/Contents/MacOS/ChargePlanApp"
 codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/ChargePlanApp"
 
 cp "$SCRIPT_DIR/bin/chargeplan" "$APP_BUNDLE/Contents/Resources/chargeplan"
+if [[ -f "$SCRIPT_DIR/assets/AppIcon.icns" ]]; then
+    cp "$SCRIPT_DIR/assets/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+fi
 chmod 755 "$APP_BUNDLE/Contents/MacOS/ChargePlanApp" "$APP_BUNDLE/Contents/Resources/chargeplan"
 
 VERSION="$(grep 'public let ChargePlanVersion =' Sources/ChargePlanCore/UpdateChecker.swift | cut -d '"' -f2)"
@@ -40,6 +43,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>ChargePlanApp</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.wixe.chargeplan.app</string>
     <key>CFBundleInfoDictionaryVersion</key>

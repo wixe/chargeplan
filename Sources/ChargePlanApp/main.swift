@@ -60,7 +60,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
     private var isAutoSyncingDaemon: Bool = false
     private var lastDaemonRunning: Bool = true
     private var isRefreshingStatus: Bool = false
-    private var startupGraceUntil: Date = Date().addingTimeInterval(3.0)
+    private var startupGraceUntil: Date = Date().addingTimeInterval(8.0)
     private var spinnerTimer: Timer?
     private var spinnerIndex: Int = 0
     private static let spinnerFrames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -102,11 +102,11 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             setLaunchAtLogin(true)
         }
         
-        startupGraceUntil = Date().addingTimeInterval(3.0)
+        startupGraceUntil = Date().addingTimeInterval(8.0)
         backgroundTick()
         if !lastDaemonRunning {
-            startRefreshSpinner(for: 3.0)
-            for delayMs in [500, 1200, 2200, 3100] {
+            startRefreshSpinner(for: 8.0)
+            for delayMs in [500, 1200, 2000, 3000, 4500, 6000, 8100] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
                     self?.backgroundTick()
                 }
@@ -209,7 +209,7 @@ final class ChargePlanAppDelegate: NSObject, NSApplicationDelegate, NSWindowDele
             }
             return DaemonSnapshot(
                 running: false,
-                mode: "Daemon Not Installed",
+                mode: Date() < startupGraceUntil ? "Refreshing Daemon Status…" : "Daemon Not Installed",
                 backend: nil,
                 version: nil,
                 hold: nil,
